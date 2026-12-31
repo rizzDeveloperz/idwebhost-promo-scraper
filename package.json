@@ -1,7 +1,7 @@
 {
   "name": "idwebhost-promo-scraper",
-  "version": "1.0.0",
-  "description": "CLI dan module ESM untuk mengambil tautan promo IDwebhost tanpa gambar",
+  "version": "2.0.0",
+  "description": "CLI dan module ESM untuk mengambil detail serta link beli promo IDwebhost tanpa gambar",
   "type": "module",
   "author": "FadiraHost",
   "license": "MIT",

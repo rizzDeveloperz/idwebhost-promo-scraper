@@ -1,6 +1,6 @@
 # IDwebhost Promo Scraper
 
-CLI dan module ESM untuk mengambil tautan promo dari halaman [IDwebhost Promo](https://idwebhost.com/promo). Output hanya berupa URL halaman promo; scraper tidak mengunduh atau mengembalikan gambar.
+CLI dan module ESM untuk mengambil detail promo dari [IDwebhost Promo](https://idwebhost.com/promo). Setiap hasil memuat URL produk, periode, kode kupon, deskripsi, serta tombol/link **Beli Sekarang**. Scraper tidak mengunduh atau mengembalikan gambar.
 
 ## Syarat
 
@@ -10,35 +10,38 @@ CLI dan module ESM untuk mengambil tautan promo dari halaman [IDwebhost Promo](h
 
 ## CLI
 
-Ambil seluruh tautan promo yang tersedia pada halaman daftar:
-
 ```bash
 node idwebhost.js
 ```
 
-Output default adalah JSON array:
+Output default adalah JSON array. Contoh bentuk hasil:
 
 ```json
 [
-  "https://idwebhost.com/promo/83883/domain-murah-ai-id-yes-2026"
+  {
+    "url": "https://idwebhost.com/promo/83883/domain-murah-ai-id-yes-2026",
+    "judul": "Promo .AI.ID Year End Sale 2026",
+    "periode": "25 Desember 2026 - 4 Januari 2027",
+    "kodeKupon": ["TANPA KODE KUPON"],
+    "deskripsi": "Perkembangan Artificial Intelligence (AI) membuka banyak kesempatan baru...",
+    "tombol": {
+      "teks": "Beli Sekarang",
+      "link": "https://idwebhost.com/domain-id"
+    }
+  }
 ]
 ```
 
-Tampilkan satu URL per baris:
+Tampilkan format teks yang mudah dibaca:
 
 ```bash
 node idwebhost.js --text
 ```
 
-URL halaman daftar dapat ditentukan secara eksplisit:
+Gunakan URL daftar secara eksplisit atau lihat bantuan:
 
 ```bash
 node idwebhost.js --url 'https://idwebhost.com/promo'
-```
-
-Lihat bantuan:
-
-```bash
 node idwebhost.js --help
 ```
 
@@ -47,34 +50,38 @@ node idwebhost.js --help
 ```js
 import { scrapeIdwebhostPromos } from './idwebhost.js';
 
-const links = await scrapeIdwebhostPromos();
-console.log(links); // string[] berisi URL promo saja
+const promos = await scrapeIdwebhostPromos();
+console.log(promos);
 ```
 
-Gunakan URL daftar secara eksplisit jika diperlukan:
+Setiap objek memiliki field berikut:
+
+- `url`: URL canonical halaman promo/produk.
+- `judul`: nama promo.
+- `periode`: periode promo yang ditampilkan situs.
+- `kodeKupon`: array kode kupon; dapat berisi `TANPA KODE KUPON` sesuai informasi situs.
+- `deskripsi`: ringkasan resmi dari halaman detail, dibatasi hingga sekitar 500 karakter.
+- `tombol`: objek `{ teks, link }` untuk tombol beli/klaim, atau `null` jika tidak tersedia.
+
+Parser HTML juga diekspor:
 
 ```js
-const links = await scrapeIdwebhostPromos('https://idwebhost.com/promo');
-```
+import { extractPromoCards, extractPromoDetails, extractPromoLinks } from './idwebhost.js';
 
-Fungsi parser HTML juga diekspor untuk memproses dokumen yang sudah dimiliki:
-
-```js
-import { extractPromoLinks } from './idwebhost.js';
-
-const links = extractPromoLinks(html);
+const cards = extractPromoCards(listingHtml);
+const detail = extractPromoDetails(detailHtml, cards[0]);
+const links = extractPromoLinks(listingHtml); // helper kompatibilitas: URL saja
 ```
 
 ## Cara kerja
 
-- Membaca HTML halaman `/promo` dengan `fetch` bawaan Node.js.
-- Membatasi ekstraksi pada elemen `<article>` di dalam `<main>`.
-- Menerima tautan detail berpola `/promo/<id>/<slug>` pada host IDwebhost.
-- Menormalkan URL ke HTTPS dan `idwebhost.com`, menghapus query/hash, serta menghilangkan duplikat.
-- Tidak mengambil gambar, ikon, stylesheet, JavaScript, atau halaman detail promo.
-- Membatasi respons HTML hingga 5 MiB dan waktu permintaan hingga 15 detik.
+- Membaca kartu promo di dalam `<main>` pada halaman daftar.
+- Membaca halaman detail setiap promo secara **berurutan dengan jeda 250 ms** untuk memperoleh deskripsi dan tombol beli.
+- Menormalkan URL, menghapus query/hash pada URL promo, serta menghilangkan duplikat.
+- Tidak mengambil gambar, ikon, stylesheet, JavaScript, atau aset lainnya.
+- Membatasi setiap respons HTML hingga 5 MiB dan waktu permintaan hingga 15 detik.
 
-Struktur HTML situs dapat berubah. Jika daftar promo kosong atau terjadi HTTP 403/429, hentikan sementara dan periksa halaman melalui browser. Scraper tidak mencoba melewati pembatasan akses. Gunakan sesuai ketentuan dan izin situs.
+Struktur HTML situs dapat berubah. Jika terjadi HTTP 403/429, hentikan sementara dan periksa halaman melalui browser. Scraper tidak mencoba melewati pembatasan akses. Gunakan sesuai ketentuan dan izin situs.
 
 ## Cek sintaks
 
