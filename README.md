@@ -81,7 +81,9 @@ const links = extractPromoLinks(listingHtml); // helper kompatibilitas: URL saja
 - Tidak mengambil gambar, ikon, stylesheet, JavaScript, atau aset lainnya.
 - Membatasi setiap respons HTML hingga 5 MiB dan waktu permintaan hingga 15 detik.
 
-Struktur HTML situs dapat berubah. Jika terjadi HTTP 403/429, hentikan sementara dan periksa halaman melalui browser. Scraper tidak mencoba melewati pembatasan akses. Gunakan sesuai ketentuan dan izin situs.
+Struktur HTML situs dapat berubah. Scraper memvalidasi URL, field wajib, kupon, tombol, host redirect, content-type, encoding UTF-8, timeout 15 detik, dan ukuran respons maksimal 5 MiB. Jika data wajib tidak lengkap atau struktur berubah, proses berhenti dengan error yang menyebut promo terkait—tidak mengembalikan output yang tidak lengkap. Daftar tanpa kartu promo yang dapat dibaca juga ditolak agar kegagalan parser tidak dianggap sebagai hasil kosong yang sukses.
+
+Jika terjadi HTTP 403/429 atau gangguan jaringan, hentikan sementara dan periksa halaman melalui browser. Scraper tidak mencoba melewati pembatasan akses. Gunakan sesuai ketentuan dan izin situs.
 
 ## Cek sintaks
 

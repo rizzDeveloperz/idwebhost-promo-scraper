@@ -105,7 +105,8 @@ function normalizeHttpUrl(input, base = SITE_BASE) {
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (url.protocol !== "https:" || url.port) return null;
+  if (/\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(url.pathname)) return null;
   url.hash = "";
   url.username = "";
   url.password = "";
@@ -191,7 +192,11 @@ export function extractPromoDetails(html, current = {}) {
     }
   }
 
-  const action = getAnchors(article).find((anchor) => /\b(beli|klaim|order|checkout)\b/i.test(anchor.text));
+  const action = getAnchors(article).find((anchor) =>
+    /\b(beli|klaim|order|checkout)\b/i.test(anchor.text) &&
+    !/\b(cara|langkah|tutorial|kembali|semua)\b/i.test(anchor.text) &&
+    /\b(btn|button)\b/i.test(anchor.attributes)
+  );
   const buttonUrl = action ? normalizeHttpUrl(action.href) : null;
   const metaDescription = getMetaContent(html, "description").replace(/^Promo\s*/i, "");
   const firstParagraph = cleanText(article.match(/<div\b[^>]*class\s*=\s*(["'])[^"']*\bprose\b[^"']*\1[^>]*>[\s\S]*?<p\b[^>]*>([\s\S]*?)<\/p>/i)?.[2]);
@@ -207,25 +212,54 @@ export function extractPromoDetails(html, current = {}) {
   };
 }
 
-async function fetchHtml(url, fetchImpl) {
-  const response = await fetchImpl(url, {
-    headers: {
-      accept: "text/html,application/xhtml+xml",
-      "accept-language": "id-ID,id;q=0.9,en;q=0.8",
-      "user-agent": "Mozilla/5.0 (compatible; IdwebhostPromoScraper/2.0)"
-    },
-    redirect: "follow",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-  });
+async function fetchHtml(url, fetchImpl, expectedHost) {
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      headers: {
+        accept: "text/html,application/xhtml+xml",
+        "accept-language": "id-ID,id;q=0.9,en;q=0.8",
+        "user-agent": "Mozilla/5.0 (compatible; IdwebhostPromoScraper/2.0)"
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+  } catch (error) {
+    if (error?.name === "AbortError" || error?.name === "TimeoutError") {
+      throw new Error(`Permintaan melebihi batas 15 detik untuk ${url}.`);
+    }
+    throw new Error(`Gagal menghubungi ${url}: ${error?.message || String(error)}`);
+  }
   if (!response.ok) throw new Error(`IDwebhost HTTP ${response.status} untuk ${url}. Coba lagi nanti.`);
+  if (response.url) {
+    let finalUrl;
+    try {
+      finalUrl = new URL(response.url);
+    } catch {
+      throw new Error(`URL redirect tidak valid untuk ${url}.`);
+    }
+    if (finalUrl.protocol !== "https:" || !expectedHost.includes(finalUrl.hostname.toLowerCase())) {
+      throw new Error(`Redirect keluar dari host resmi IDwebhost: ${response.url}`);
+    }
+  }
   const contentType = response.headers.get("content-type") || "";
   if (!/^text\/html\b/i.test(contentType)) throw new Error(`Respons bukan HTML untuk ${url}.`);
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_HTML_BYTES) {
+    await response.body?.cancel();
+    throw new Error("Ukuran HTML melebihi batas 5 MiB.");
+  }
 
   const reader = response.body?.getReader();
   if (!reader) {
     const html = await response.text();
-    if (Buffer.byteLength(html) > MAX_HTML_BYTES) throw new Error("Ukuran HTML melebihi batas 5 MiB.");
-    return html;
+    const bytes = Buffer.from(html);
+    if (bytes.byteLength > MAX_HTML_BYTES) throw new Error("Ukuran HTML melebihi batas 5 MiB.");
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error(`Encoding HTML bukan UTF-8 valid untuk ${url}.`);
+    }
   }
   const chunks = [];
   let size = 0;
@@ -239,7 +273,11 @@ async function fetchHtml(url, fetchImpl) {
     }
     chunks.push(value);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    throw new Error(`Encoding HTML bukan UTF-8 valid untuk ${url}.`);
+  }
 }
 
 function normalizeListingInput(input) {
@@ -257,6 +295,42 @@ function normalizeListingInput(input) {
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const OFFICIAL_HOSTS = ["idwebhost.com", "www.idwebhost.com"];
+
+function validatePromo(promo) {
+  const label = promo?.url || "promo tanpa URL";
+  let parsed;
+  try {
+    parsed = new URL(promo?.url);
+  } catch {
+    throw new Error(`URL promo tidak valid: ${label}`);
+  }
+  if (parsed.protocol !== "https:" || !OFFICIAL_HOSTS.includes(parsed.hostname.toLowerCase())) {
+    throw new Error(`URL promo keluar dari host resmi: ${label}`);
+  }
+  for (const field of ["judul", "periode", "deskripsi"]) {
+    if (typeof promo[field] !== "string" || !promo[field].trim()) {
+      throw new Error(`Field ${field} kosong untuk ${label}. Struktur situs mungkin berubah.`);
+    }
+  }
+  if (!Array.isArray(promo.kodeKupon) || promo.kodeKupon.some((code) => typeof code !== "string" || !code.trim())) {
+    throw new Error(`Field kodeKupon tidak valid untuk ${label}.`);
+  }
+  if (promo.tombol !== null) {
+    if (!promo.tombol || typeof promo.tombol.teks !== "string" || !promo.tombol.teks.trim()) {
+      throw new Error(`Teks tombol tidak valid untuk ${label}.`);
+    }
+    const button = normalizeHttpUrl(promo.tombol.link);
+    if (!button || button !== promo.tombol.link) {
+      throw new Error(`Link tombol tidak valid untuk ${label}.`);
+    }
+  }
+  const serialized = JSON.stringify(promo);
+  if (/\.(?:avif|bmp|gif|jpe?g|png|svg|webp)(?:$|\?)/i.test(serialized) || Object.hasOwn(promo, "image")) {
+    throw new Error(`Output mengandung gambar untuk ${label}.`);
+  }
+  return promo;
+}
 
 /**
  * Returns promo objects with url, judul, periode, kodeKupon, deskripsi, dan tombol.
@@ -264,14 +338,17 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export async function scrapeIdwebhostPromos(url = PROMO_URL, { fetchImpl = fetch, detailDelayMs = DETAIL_DELAY_MS } = {}) {
   if (!Number.isFinite(detailDelayMs) || detailDelayMs < 0) throw new Error("detailDelayMs tidak boleh negatif.");
-  const listingHtml = await fetchHtml(normalizeListingInput(url), fetchImpl);
+  const listingHtml = await fetchHtml(normalizeListingInput(url), fetchImpl, OFFICIAL_HOSTS);
+  if (!getMainHtml(listingHtml)) throw new Error("Elemen <main> tidak ditemukan; struktur halaman listing mungkin berubah.");
   const cards = extractPromoCards(listingHtml);
+  if (cards.length === 0) throw new Error("Tidak ada kartu promo yang dapat dibaca; struktur halaman listing mungkin berubah.");
   const promos = [];
 
   for (let index = 0; index < cards.length; index += 1) {
     if (index > 0) await wait(detailDelayMs);
-    const detailHtml = await fetchHtml(cards[index].url, fetchImpl);
-    promos.push(extractPromoDetails(detailHtml, cards[index]));
+    const detailHtml = await fetchHtml(cards[index].url, fetchImpl, OFFICIAL_HOSTS);
+    if (!getMainHtml(detailHtml)) throw new Error(`Elemen <main> tidak ditemukan pada detail ${cards[index].url}.`);
+    promos.push(validatePromo(extractPromoDetails(detailHtml, cards[index])));
   }
   return promos;
 }
