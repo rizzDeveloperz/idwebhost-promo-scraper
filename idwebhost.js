@@ -101,7 +101,7 @@ export function extractPromoLinks(html) {
 
   while ((main = mainPattern.exec(html)) !== null) {
     const mainEnd = findElementEnd(html, mainPattern.lastIndex, "main");
-    if (mainEnd < 0) continue;
+    if (mainEnd < 0) break;
 
     const mainHtml = html.slice(mainPattern.lastIndex, mainEnd);
     const articlePattern = /<article\b[^>]*>/gi;
@@ -110,7 +110,7 @@ export function extractPromoLinks(html) {
     while ((article = articlePattern.exec(mainHtml)) !== null) {
       const articleStart = articlePattern.lastIndex;
       const articleEnd = findElementEnd(mainHtml, articleStart, "article");
-      if (articleEnd < 0) continue;
+      if (articleEnd < 0) break;
 
       // Scan the entire element, including nested articles and their anchors.
       const articleHtml = mainHtml.slice(articleStart, articleEnd);
